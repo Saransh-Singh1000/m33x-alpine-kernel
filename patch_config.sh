@@ -2,15 +2,17 @@
 set -euo pipefail
 
 # Usage:
-#   ./patch_config.sh [path/to/.config] [--no-modules]
+#   ./patch_config.sh [path/to/.config] [--keep-modules]
+# By default, disables the broken modules AND turns off CONFIG_MODULES
+# so MODPOST cannot fail on broken vendor .ko drivers in headless builds.
 
 CONFIG_FILE=""
-DISABLE_MODULES=0
+KEEP_MODULES=0
 
 for arg in "$@"; do
   case "$arg" in
-    --no-modules)
-      DISABLE_MODULES=1
+    --keep-modules)
+      KEEP_MODULES=1
       ;;
     *)
       if [[ -z "$CONFIG_FILE" ]]; then
@@ -20,24 +22,43 @@ for arg in "$@"; do
   esac
 done
 
-if [[ -z "$CONFIG_FILE" ]]; then
-  if [[ -f ".config" ]]; then
-    CONFIG_FILE=".config"
-  elif [[ -n "${OUT_DIR:-}" && -f "${OUT_DIR}/.config" ]]; then
-    CONFIG_FILE="${OUT_DIR}/.config"
-  elif [[ -f "out/.config" ]]; then
-    CONFIG_FILE="out/.config"
-  elif [[ -f "kernel/kernel/out/.config" ]]; then
-    CONFIG_FILE="kernel/kernel/out/.config"
-  else
-    echo "ERROR: Could not find .config" >&2
-    exit 1
-  fi
+SEARCH_PATHS=()
+if [[ -n "$CONFIG_FILE" ]]; then
+  SEARCH_PATHS+=("$CONFIG_FILE")
+fi
+SEARCH_PATHS+=(
+  ".config"
+  "out/.config"
+  "kernel/kernel/out/.config"
+  "kernel/out/.config"
+  "build/.config"
+)
+if [[ -n "${OUT_DIR:-}" ]]; then
+  SEARCH_PATHS+=("${OUT_DIR}/.config")
 fi
 
-KDIR="$(cd "$(dirname "$CONFIG_FILE")" && pwd)"
+FOUND_CONFIG=""
+for p in "${SEARCH_PATHS[@]}"; do
+  if [[ -f "$p" ]]; then
+    FOUND_CONFIG="$p"
+    break
+  fi
+done
+
+if [[ -z "$FOUND_CONFIG" ]]; then
+  echo "ERROR: Could not find .config in expected locations" >&2
+  exit 1
+fi
+
+KDIR="$(cd "$(dirname "$FOUND_CONFIG")" && pwd)"
 CFG_TOOL=""
-for candidate in "${KDIR}/../scripts/config" "scripts/config" "kernel/kernel/scripts/config"; do
+for candidate in \
+  "${KDIR}/../scripts/config" \
+  "${KDIR}/../../scripts/config" \
+  "scripts/config" \
+  "kernel/kernel/scripts/config" \
+  "kernel/scripts/config"
+do
   if [[ -x "$candidate" ]]; then
     CFG_TOOL="$candidate"
     break
@@ -47,33 +68,34 @@ done
 set_val() {
   local sym="$1"
   local val="$2" # y, m, or n
+
   if [[ -n "$CFG_TOOL" ]]; then
     if [[ "$val" == "n" ]]; then
-      "$CFG_TOOL" --file "$CONFIG_FILE" -d "$sym" >/dev/null 2>&1 || true
+      "$CFG_TOOL" --file "$FOUND_CONFIG" -d "$sym" >/dev/null 2>&1 || true
     elif [[ "$val" == "y" ]]; then
-      "$CFG_TOOL" --file "$CONFIG_FILE" -e "$sym" >/dev/null 2>&1 || true
+      "$CFG_TOOL" --file "$FOUND_CONFIG" -e "$sym" >/dev/null 2>&1 || true
     elif [[ "$val" == "m" ]]; then
-      "$CFG_TOOL" --file "$CONFIG_FILE" -m "$sym" >/dev/null 2>&1 || true
+      "$CFG_TOOL" --file "$FOUND_CONFIG" -m "$sym" >/dev/null 2>&1 || true
     fi
   fi
 
   if [[ "$val" == "n" ]]; then
-    sed -i -E "s|^CONFIG_${sym}[= ].*|# CONFIG_${sym} is not set|g" "$CONFIG_FILE"
-    if ! grep -qE "^(# )?CONFIG_${sym} is not set$" "$CONFIG_FILE"; then
-      echo "# CONFIG_${sym} is not set" >> "$CONFIG_FILE"
+    sed -i -E "s|^CONFIG_${sym}[= ].*|# CONFIG_${sym} is not set|g" "$FOUND_CONFIG"
+    if ! grep -qE "^(# )?CONFIG_${sym} is not set$" "$FOUND_CONFIG"; then
+      echo "# CONFIG_${sym} is not set" >> "$FOUND_CONFIG"
     fi
   else
-    if grep -qE "^(# )?CONFIG_${sym}=" "$CONFIG_FILE"; then
-      sed -i -E "s|^(# )?CONFIG_${sym}=.*|CONFIG_${sym}=${val}|g" "$CONFIG_FILE"
-    elif grep -qE "^# CONFIG_${sym} is not set$" "$CONFIG_FILE"; then
-      sed -i -E "s|^# CONFIG_${sym} is not set$|CONFIG_${sym}=${val}|g" "$CONFIG_FILE"
+    if grep -qE "^(# )?CONFIG_${sym}=" "$FOUND_CONFIG"; then
+      sed -i -E "s|^(# )?CONFIG_${sym}=.*|CONFIG_${sym}=${val}|g" "$FOUND_CONFIG"
+    elif grep -qE "^# CONFIG_${sym} is not set$" "$FOUND_CONFIG"; then
+      sed -i -E "s|^# CONFIG_${sym} is not set$|CONFIG_${sym}=${val}|g" "$FOUND_CONFIG"
     else
-      echo "CONFIG_${sym}=${val}" >> "$CONFIG_FILE"
+      echo "CONFIG_${sym}=${val}" >> "$FOUND_CONFIG"
     fi
   fi
 }
 
-# 1. Disable drivers tied to the MODPOST failure (fingerprint, fimc-is, mcd-panel-helper)
+# 1. Disable drivers that failed MODPOST: fingerprint, fimc-is camera, and panel helper
 FAILING_SYMS=(
   FINGERPRINT
   SENSORS_FINGERPRINT
@@ -97,20 +119,21 @@ while IFS= read -r line; do
   sym="${sym#\# }"
   sym="${sym#CONFIG_}"
   [[ -n "$sym" ]] && set_val "$sym" "n"
-done < <(grep -E '^(# )?CONFIG_.*(FINGERPRINT|FIMC_IS|MCD_PANEL)' "$CONFIG_FILE" || true)
+done < <(grep -E '^(# )?CONFIG_.*(FINGERPRINT|FIMC_IS|MCD_PANEL)' "$FOUND_CONFIG" || true)
 
-# 2. Keep WERROR off and core Alpine / console / USB options available if present in .config
+# 2. Keep WERROR off and enable useful console / filesystem / USB options when present
 set_val "WERROR" "n"
 
 for sym in DEVTMPFS DEVTMPFS_MOUNT TMPFS VT VT_CONSOLE FRAMEBUFFER_CONSOLE; do
-  if grep -qE "(^|[= ])CONFIG_${sym}(=|[[:space:]]| is not set)" "$CONFIG_FILE"; then
+  if grep -qE "(^|[= ])CONFIG_${sym}(=|[[:space:]]| is not set)" "$FOUND_CONFIG"; then
     set_val "$sym" "y"
   fi
 done
 
-# 3. Optional: disable loadable modules completely if you only want built-in kernel Image
-if [[ "$DISABLE_MODULES" -eq 1 ]]; then
+# 3. Disable loadable modules unless --keep-modules is explicitly passed
+if [[ "$KEEP_MODULES" -eq 0 ]]; then
   set_val "MODULES" "n"
 fi
 
-echo "Patched $CONFIG_FILE (DISABLE_MODULES=$DISABLE_MODULES)"
+touch "${KDIR}/.alpine_config_patched"
+echo "Patched $FOUND_CONFIG (KEEP_MODULES=$KEEP_MODULES)"
