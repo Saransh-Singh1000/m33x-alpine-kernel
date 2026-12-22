@@ -52,18 +52,16 @@ fi
 
 KDIR="$(cd "$(dirname "$FOUND_CONFIG")" && pwd)"
 CFG_TOOL=""
-for candidate in \
-  "${KDIR}/../scripts/config" \
-  "${KDIR}/../../scripts/config" \
-  "scripts/config" \
-  "kernel/kernel/scripts/config" \
-  "kernel/scripts/config"
-do
-  if [[ -x "$candidate" ]]; then
-    CFG_TOOL="$candidate"
+SEARCH_ROOT="$KDIR"
+while [[ "$SEARCH_ROOT" != "/" ]]; do
+  if [[ -x "${SEARCH_ROOT}/scripts/config" ]]; then
+    CFG_TOOL="${SEARCH_ROOT}/scripts/config"
     break
   fi
+  SEARCH_ROOT="$(dirname "$SEARCH_ROOT")"
 done
+
+# If a defconfig was supplied, run scripts/config against it directly.
 
 set_val() {
   local sym="$1"
@@ -80,8 +78,8 @@ set_val() {
   fi
 
   if [[ "$val" == "n" ]]; then
-    sed -i -E "s|^CONFIG_${sym}[= ].*|# CONFIG_${sym} is not set|g" "$FOUND_CONFIG"
-    if ! grep -qE "^(# )?CONFIG_${sym} is not set$" "$FOUND_CONFIG"; then
+    sed -i -E "s|^CONFIG_${sym}=.*|# CONFIG_${sym} is not set|" "$FOUND_CONFIG"
+    if ! grep -qFx "# CONFIG_${sym} is not set" "$FOUND_CONFIG"; then
       echo "# CONFIG_${sym} is not set" >> "$FOUND_CONFIG"
     fi
   else
@@ -99,9 +97,12 @@ set_val() {
 FAILING_SYMS=(
   FINGERPRINT
   SENSORS_FINGERPRINT
+  SENSORS_FINGERPRINT_MODULE
+  FINGERPRINT_SECURE
   SEC_FINGERPRINT
   FINGERPRINT_SYSFS
   VIDEO_EXYNOS_FIMC_IS
+  VIDEO_EXYNOS4_FIMC_IS
   EXYNOS_FIMC_IS
   FIMC_IS
   MCD_PANEL
@@ -115,10 +116,16 @@ for sym in "${FAILING_SYMS[@]}"; do
 done
 
 while IFS= read -r line; do
-  sym="${line%%=*}"
-  sym="${sym#\# }"
-  sym="${sym#CONFIG_}"
-  [[ -n "$sym" ]] && set_val "$sym" "n"
+  if [[ "$line" =~ ^#\ CONFIG_([A-Za-z0-9_]+)\ is\ not\ set$ ]]; then
+    sym="${BASH_REMATCH[1]}"
+  elif [[ "$line" =~ ^CONFIG_([A-Za-z0-9_]+)= ]]; then
+    sym="${BASH_REMATCH[1]}"
+  else
+    continue
+  fi
+  if [[ "$sym" == *FINGERPRINT* || "$sym" == *FIMC_IS* || "$sym" == *MCD_PANEL* ]]; then
+    set_val "$sym" "n"
+  fi
 done < <(grep -E '^(# )?CONFIG_.*(FINGERPRINT|FIMC_IS|MCD_PANEL)' "$FOUND_CONFIG" || true)
 
 # 2. Keep WERROR off and enable useful console / filesystem / USB options when present

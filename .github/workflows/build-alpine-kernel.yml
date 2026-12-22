@@ -10,14 +10,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          repository: LineageOS/android_kernel_samsung_s5e8825
+          ref: lineage-24.0
+          path: kernel
+          fetch-depth: 1
+
+      - name: Prepare Alpine kernel config
+        run: bash patch_config.sh kernel/arch/arm64/configs/s5e8825_defconfig
+
       - name: Compile LineageOS s5e8825 Kernel
         uses: dabao1955/kernel_build_action@main
         with:
-          kernel-url: https://github.com/LineageOS/android_kernel_samsung_s5e8825
-          kernel-branch: lineage-24.0
+          kernel-url: ./kernel/
           config: s5e8825_defconfig
           arch: arm64
           ccache: true
-
-      - name: Patch .config for Alpine
-        run: bash patch_config.sh
+          disable-lto: true
