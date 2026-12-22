@@ -1,0 +1,17 @@
+name: Build s5e8825 Kernel for Alpine
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Compile LineageOS s5e8825 Kernel
+        uses: dabao1955/kernel_build_action@main
+        with:
+          kernel-url: https://github.com/LineageOS/android_kernel_samsung_s5e8825
+          kernel-branch: lineage-24.0
+          config: universal8825_s_defconfig
+          arch: arm64
+          ccache: true
