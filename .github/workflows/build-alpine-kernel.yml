@@ -7,6 +7,9 @@ jobs:
   build-kernel:
     runs-on: ubuntu-22.04
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Compile LineageOS s5e8825 Kernel
         uses: dabao1955/kernel_build_action@main
         with:
@@ -15,3 +18,6 @@ jobs:
           config: s5e8825_defconfig
           arch: arm64
           ccache: true
+
+      - name: Patch .config for Alpine
+        run: bash patch_config.sh
