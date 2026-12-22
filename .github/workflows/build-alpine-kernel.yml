@@ -12,6 +12,6 @@ jobs:
         with:
           kernel-url: https://github.com/LineageOS/android_kernel_samsung_s5e8825
           kernel-branch: lineage-24.0
-          config: universal8825_s_defconfig
+          config: s5e8825_defconfig
           arch: arm64
           ccache: true
