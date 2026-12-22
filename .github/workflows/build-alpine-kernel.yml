@@ -1,15 +1,13 @@
-name: Build s5e8825 Kernel for Alpine
+name: Build s5e8825 Kernel Directly
 
 on:
   workflow_dispatch:
 
 jobs:
-  build-kernel:
+  build:
     runs-on: ubuntu-22.04
-    env:
-      KCFLAGS: "-Wno-error"
     steps:
-      - name: Checkout repository
+      - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Checkout kernel source
@@ -20,31 +18,40 @@ jobs:
           path: kernel
           fetch-depth: 1
 
-      - name: Prepare Alpine defconfig
+      - name: Install build dependencies
         run: |
-          chmod +x ./patch_config.sh
-          ./patch_config.sh kernel/arch/arm64/configs/s5e8825_defconfig
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex libssl-dev make ninja-build \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            clang lld llvm python3 ccache zip
 
-      - name: Compile LineageOS s5e8825 Kernel
-        uses: dabao1955/kernel_build_action@main
+      - name: Prepare config and compile Image
+        env:
+          ARCH: arm64
+          SUBARCH: arm64
+          CCACHE_DIR: /tmp/ccache
+        run: |
+          set -e
+          mkdir -p out "$CCACHE_DIR"
+
+          # Generate .config from the device defconfig
+          make -C kernel O=../../out ARCH=arm64 s5e8825_defconfig
+
+          # Keep WERROR off and disable broken vendor modules if present
+          ./patch_config.sh out/.config || true
+          make -C kernel O=../../out ARCH=arm64 olddefconfig
+
+          # Build kernel Image (try LLVM/Clang first if installed, fall back to aarch64-linux-gnu-)
+          if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+            make -C kernel O=../../out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
+          else
+            make -C kernel O=../../out ARCH=arm64 LLVM=1 -j"$(nproc)" Image
+          fi
+
+      - name: Upload kernel Image artifact
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
-          kernel-url: ./kernel/
-          config: s5e8825_defconfig
-          arch: arm64
-          ccache: true
-          disable-lto: true
-
-      - name: Patch generated .config if present
-        if: always()
-        run: |
-          for cfg in \
-            ".config" \
-            "out/.config" \
-            "kernel/out/.config" \
-            "kernel/kernel/out/.config" \
-            "build/.config"
-          do
-            if [ -f "$cfg" ]; then
-              ./patch_config.sh "$cfg"
-            fi
-          done
+          name: s5e8825-kernel-image
+          path: out/arch/arm64/boot/Image
