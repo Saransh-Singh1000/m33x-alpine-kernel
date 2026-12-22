@@ -6,6 +6,8 @@ on:
 jobs:
   build-kernel:
     runs-on: ubuntu-22.04
+    env:
+      KCFLAGS: "-Wno-error"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,8 +20,10 @@ jobs:
           path: kernel
           fetch-depth: 1
 
-      - name: Prepare Alpine kernel config
-        run: bash patch_config.sh kernel/arch/arm64/configs/s5e8825_defconfig
+      - name: Prepare Alpine defconfig
+        run: |
+          chmod +x ./patch_config.sh
+          ./patch_config.sh kernel/arch/arm64/configs/s5e8825_defconfig
 
       - name: Compile LineageOS s5e8825 Kernel
         uses: dabao1955/kernel_build_action@main
@@ -29,3 +33,18 @@ jobs:
           arch: arm64
           ccache: true
           disable-lto: true
+
+      - name: Patch generated .config if present
+        if: always()
+        run: |
+          for cfg in \
+            ".config" \
+            "out/.config" \
+            "kernel/out/.config" \
+            "kernel/kernel/out/.config" \
+            "build/.config"
+          do
+            if [ -f "$cfg" ]; then
+              ./patch_config.sh "$cfg"
+            fi
+          done
