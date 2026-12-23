@@ -15,10 +15,9 @@ set_n() {
   fi
 }
 
-# Avoid -Werror turning warnings into hard build stops
+# Keep WERROR off and disable broken vendor modules if present
 set_n "WERROR"
 
-# Disable the specific vendor modules that failed MODPOST earlier
 for sym in \
   FINGERPRINT \
   SENSORS_FINGERPRINT \
