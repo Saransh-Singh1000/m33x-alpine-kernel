@@ -31,22 +31,19 @@ jobs:
           ARCH: arm64
           SUBARCH: arm64
           CCACHE_DIR: /tmp/ccache
+          KCFLAGS: "-Wno-error -Wno-format-zero-length"
         run: |
           set -e
           mkdir -p out "$CCACHE_DIR"
 
-          # Generate .config from the device defconfig
           make -C kernel O=../../out ARCH=arm64 s5e8825_defconfig
-
-          # Keep WERROR off and disable broken vendor modules if present
-          ./patch_config.sh out/.config || true
+          ./patch_config.sh out/.config
           make -C kernel O=../../out ARCH=arm64 olddefconfig
 
-          # Build kernel Image (try LLVM/Clang first if installed, fall back to aarch64-linux-gnu-)
           if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
-            make -C kernel O=../../out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image
+            make -C kernel O=../../out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KCFLAGS="-Wno-error -Wno-format-zero-length" -j"$(nproc)" Image
           else
-            make -C kernel O=../../out ARCH=arm64 LLVM=1 -j"$(nproc)" Image
+            make -C kernel O=../../out ARCH=arm64 LLVM=1 KCFLAGS="-Wno-error -Wno-format-zero-length" -j"$(nproc)" Image
           fi
 
       - name: Upload kernel Image artifact
